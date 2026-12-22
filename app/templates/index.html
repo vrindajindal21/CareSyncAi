@@ -4,6 +4,7 @@
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>CareSync AI — Personalized Care Timeline & AI Health Companion</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%230D5C75'/%3E%3Ctext x='50%25' y='55%25' dominant-baseline='middle' text-anchor='middle' fill='white' font-family='Arial,sans-serif' font-weight='700' font-size='28'%3ECS%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/static/css/app.css">
   <style>
     /* Premium Assistant & Reminder Styles */
@@ -49,10 +50,27 @@
       text-align: center;
       box-shadow: var(--shadow-sm);
       position: relative;
+      cursor: pointer;
+      transition: border-color 0.15s ease, transform 0.15s ease, box-shadow 0.15s ease;
+    }
+    .pill-slot:hover {
+      border-color: #0284C7;
+      transform: translateY(-1px);
+      box-shadow: var(--shadow-md);
     }
     .pill-slot.active {
       border: 2px solid #0D5C75;
       background: #F0FDF4;
+    }
+    .pill-slot-detail {
+      background: white;
+      border: 1px solid #BAE6FD;
+      border-left: 4px solid #0D5C75;
+      border-radius: 10px;
+      padding: 14px 18px;
+      margin-top: -10px;
+      margin-bottom: 18px;
+      box-shadow: var(--shadow-sm);
     }
     .pill-slot-icon { font-size: 22px; margin-bottom: 4px; }
     .pill-slot-title { font-size: 13px; font-weight: 700; color: var(--primary); }
@@ -249,34 +267,35 @@
           <h3 style="font-size: 14px; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: 0.05em;">
             TODAY'S TIME-TO-TIME MEDICATION SCHEDULE
           </h3>
-          <span style="font-size: 12px; color: var(--text-muted);">Real-time alerts active</span>
+          <span style="font-size: 12px; color: var(--text-muted);">Click a time slot to view medicines</span>
         </div>
         <div class="pill-slot-grid" id="pillSlotGrid">
-          <div class="pill-slot active" id="slot-morning">
+          <div class="pill-slot" id="slot-morning" role="button" tabindex="0" onclick="CareSync.reminders.selectSlot('morning')">
             <div class="pill-slot-icon">🌅</div>
             <div class="pill-slot-title">Morning</div>
             <div class="pill-slot-time">08:00 AM</div>
-            <div class="pill-slot-count" id="count-morning">2 Meds</div>
+            <div class="pill-slot-count" id="count-morning">0 Meds</div>
           </div>
-          <div class="pill-slot" id="slot-afternoon">
+          <div class="pill-slot" id="slot-afternoon" role="button" tabindex="0" onclick="CareSync.reminders.selectSlot('afternoon')">
             <div class="pill-slot-icon">☀️</div>
             <div class="pill-slot-title">Afternoon</div>
             <div class="pill-slot-time">01:00 PM</div>
-            <div class="pill-slot-count" id="count-afternoon">1 Med</div>
+            <div class="pill-slot-count" id="count-afternoon">0 Meds</div>
           </div>
-          <div class="pill-slot" id="slot-evening">
+          <div class="pill-slot" id="slot-evening" role="button" tabindex="0" onclick="CareSync.reminders.selectSlot('evening')">
             <div class="pill-slot-icon">🌙</div>
             <div class="pill-slot-title">Evening</div>
             <div class="pill-slot-time">07:00 PM</div>
             <div class="pill-slot-count" id="count-evening">0 Meds</div>
           </div>
-          <div class="pill-slot" id="slot-night">
+          <div class="pill-slot" id="slot-night" role="button" tabindex="0" onclick="CareSync.reminders.selectSlot('night')">
             <div class="pill-slot-icon">🛏️</div>
             <div class="pill-slot-title">Bedtime</div>
             <div class="pill-slot-time">10:00 PM</div>
-            <div class="pill-slot-count" id="count-night">1 Med</div>
+            <div class="pill-slot-count" id="count-night">0 Meds</div>
           </div>
         </div>
+        <div id="pillSlotDetail" class="pill-slot-detail" style="display: none;"></div>
       </div>
 
       <!-- Filter Tabs -->
@@ -459,13 +478,15 @@
           <div class="canvas-toolbar">
             <span id="canvasPageNum" style="font-size: 13px; font-weight: 600;">Page 1 of 1</span>
             <div style="display: flex; gap: 8px;">
-              <button class="btn btn-sm" style="background: #475569; color: white;" onclick="CareSync.state.currentPage = Math.max(1, CareSync.state.currentPage - 1); CareSync.ui.renderCanvasPage();">Prev</button>
-              <button class="btn btn-sm" style="background: #475569; color: white;" onclick="CareSync.state.currentPage = Math.min(CareSync.state.reviewRenders.length, CareSync.state.currentPage + 1); CareSync.ui.renderCanvasPage();">Next</button>
+              <button class="btn btn-sm" id="canvasPrevBtn" style="background: #475569; color: white;" onclick="CareSync.state.currentPage = Math.max(1, CareSync.state.currentPage - 1); CareSync.ui.renderCanvasPage();">Prev</button>
+              <button class="btn btn-sm" id="canvasNextBtn" style="background: #475569; color: white;" onclick="CareSync.state.currentPage = Math.min(CareSync.state.reviewRenders.length, CareSync.state.currentPage + 1); CareSync.ui.renderCanvasPage();">Next</button>
             </div>
           </div>
           <div class="canvas-viewport">
-            <img id="canvasPageImg" class="page-image" alt="Rendered Medical Document Page">
-            <div id="canvasHighlightBox" class="bbox-highlight" style="display: none;"></div>
+            <div style="position: relative; display: inline-block; max-width: 100%;">
+              <img id="canvasPageImg" class="page-image" alt="Rendered Medical Document Page" style="display: block;">
+              <div id="canvasHighlightBox" class="bbox-highlight" style="display: none;"></div>
+            </div>
           </div>
         </div>
       </div>
@@ -528,7 +549,12 @@
       </button>
 
       <div style="background: white; border: 1px solid var(--border); border-radius: 12px; padding: 28px; box-shadow: var(--shadow-sm); margin-bottom: 24px;">
-        <h2 style="font-size: 20px; color: var(--primary); margin-bottom: 16px;">Patient Profile Details</h2>
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px; gap: 12px; flex-wrap: wrap;">
+          <h2 style="font-size: 20px; color: var(--primary); margin: 0;">Patient Profile Details</h2>
+          <button type="button" class="btn btn-sm btn-danger" onclick="CareSync.settings.deletePatientProfile()">
+            🗑 Delete Profile
+          </button>
+        </div>
         <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
           <div>
             <label class="label">Full Legal Name</label>
@@ -599,16 +625,16 @@
 
           <div style="margin-bottom: 14px;">
             <label class="label">Hospital Discharge / Encounter Anchor Date</label>
-            <input type="date" id="anchorDateInput" class="input-field" required value="2026-10-25">
+            <input type="date" id="anchorDateInput" class="input-field" required oninput="CareSync.tasks.updateAnchorPreview()">
           </div>
 
           <div style="margin-bottom: 14px;">
             <label class="label">Interval Days</label>
-            <input type="number" id="anchorDaysInput" class="input-field" value="14" min="1" max="365">
+            <input type="number" id="anchorDaysInput" class="input-field" value="14" min="1" max="365" oninput="CareSync.tasks.updateAnchorPreview()">
           </div>
 
-          <div style="font-size: 12px; color: var(--text-muted); background: #F8FAFC; padding: 10px; border-radius: 6px;">
-            ℹ️ Calculated schedule: <strong>Anchor Date + Interval Days</strong>. Never guessed arbitrarily.
+          <div style="font-size: 13px; color: var(--text-primary); background: #F0FDF4; border: 1px solid #BBF7D0; padding: 10px; border-radius: 6px;">
+            ℹ️ Calculated schedule: <strong id="anchorPreviewText">Select anchor date</strong> (Anchor Date + Interval Days). Never guessed arbitrarily.
           </div>
         </div>
         <div class="modal-footer">
@@ -619,6 +645,91 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=3"></script>
+  <!-- Modal M-03: Edit Task Details Modal (works before AND after approval) -->
+  <div id="editTaskModal" class="modal-overlay" style="display: none;">
+    <div class="modal-content" style="max-width: 600px;">
+      <div class="modal-header">
+        <h3 class="modal-title">Edit Task Details</h3>
+        <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.closeModal('editTaskModal')">✕</button>
+      </div>
+      <form onsubmit="CareSync.tasks.saveEdit(event)">
+        <div class="modal-body" style="max-height: 70vh; overflow-y: auto;">
+          <input type="hidden" id="editTaskId">
+
+          <div style="margin-bottom: 14px;">
+            <label class="label" for="editTaskTitle">Task Title</label>
+            <input type="text" id="editTaskTitle" class="input-field" required placeholder="e.g., Tab Wysolone 10mg">
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+            <div>
+              <label class="label" for="editTaskType">Category</label>
+              <select id="editTaskType" class="input-field">
+                <option value="MEDICATION">Medication</option>
+                <option value="APPOINTMENT">Appointment</option>
+                <option value="LAB_ORDER">Lab Test / Investigation</option>
+                <option value="PROCEDURE">Procedure</option>
+                <option value="GENERAL">General Care / Instruction</option>
+              </select>
+            </div>
+            <div>
+              <label class="label" for="editTaskStatus">Verification Status</label>
+              <select id="editTaskStatus" class="input-field">
+                <option value="UNVERIFIED">UNVERIFIED (Draft)</option>
+                <option value="FLAGGED_AMBIGUOUS">NEEDS CLARIFICATION</option>
+                <option value="APPROVED">APPROVED</option>
+                <option value="COMPLETED">COMPLETED</option>
+                <option value="REJECTED">REJECTED</option>
+              </select>
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 12px; margin-bottom: 14px;">
+            <div>
+              <label class="label" for="editTaskDate">Due / Scheduled Date</label>
+              <input type="date" id="editTaskDate" class="input-field">
+            </div>
+            <div>
+              <label class="label" for="editTaskTime">Due Time (Optional)</label>
+              <input type="time" id="editTaskTime" class="input-field">
+            </div>
+          </div>
+
+          <div style="display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 10px; margin-bottom: 14px;">
+            <div>
+              <label class="label" for="editTaskDosage">Dosage</label>
+              <input type="text" id="editTaskDosage" class="input-field" placeholder="e.g., 40mg">
+            </div>
+            <div>
+              <label class="label" for="editTaskFrequency">Frequency</label>
+              <input type="text" id="editTaskFrequency" class="input-field" placeholder="e.g., Once Daily (OD)">
+            </div>
+            <div>
+              <label class="label" for="editTaskDuration">Duration</label>
+              <input type="text" id="editTaskDuration" class="input-field" placeholder="e.g., 14 days">
+            </div>
+          </div>
+
+          <div style="margin-bottom: 14px;">
+            <label class="label" for="editTaskDescription">Description / Notes</label>
+            <textarea id="editTaskDescription" class="input-field" rows="2" placeholder="Additional doctor instructions or caregiver notes"></textarea>
+          </div>
+
+          <div style="margin-bottom: 4px;">
+            <label class="label" for="editTaskAuditNote">Audit Note (Optional)</label>
+            <input type="text" id="editTaskAuditNote" class="input-field" placeholder="Why was this updated? (e.g., confirmed with doctor)">
+          </div>
+        </div>
+        <div class="modal-footer" style="justify-content: space-between; flex-wrap: wrap;">
+          <button type="button" class="btn btn-secondary" onclick="CareSync.ui.closeModal('editTaskModal')">Cancel</button>
+          <div style="display: flex; gap: 8px;">
+            <button type="submit" class="btn btn-primary" id="editSaveBtn">Save Changes</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js?v=7"></script>
 </body>
 </html>

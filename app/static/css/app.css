@@ -114,7 +114,11 @@ a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible
 .header-controls {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.header-controls .btn {
+  white-space: nowrap;
 }
 
 .patient-select-wrapper {

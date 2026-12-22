@@ -67,27 +67,42 @@ class EntityExtractorService:
         if len(line_clean) < 4:
             return None
 
-        # Ignore common non-clinical header/footer text
-        if re.search(r"^(?:Page \d+|Hospital Name|Patient Name|Reg No|Phone|Date:?$)", line_clean, re.I):
+        # Ignore common non-clinical header/footer text, narrative history paragraphs, and signature lines
+        if re.search(r"^(?:Page \d+|Hospital Name|Patient Name|Reg No|Phone|Date:?$|Authorized Signatory|Department of|Age\s*/\s*Sex|IPD No|Admission Date|Discharge Date|Consultant:|Patient presented with|Diagnosed with|Discharged in)", line_clean, re.I):
             return None
 
-        # 1. Check for Medication
-        # Look for dosage forms or dosage indicators (mg, ml, g, units, tablets, puffs)
-        med_match = re.search(r"(?:Tab|Tablet|Cap|Capsule|Inj|Injection|Syp|Syrup|Oint)\b\.?\s+([A-Za-z0-9\-\+ ]+)", line_clean, re.I)
-        strength_match = re.search(r"\b(\d+(?:\.\d+)?\s*(?:mg|gm|g|ml|mcg|iu|units?|%))\b", line_clean, re.I)
+        # Ignore ALL-CAPS section headings (e.g., "INVESTIGATIONS & LABORATORY FOLLOW-UP", "FOLLOW-UP CLINIC APPOINTMENTS")
+        alpha_chars = re.sub(r"[^A-Za-z]", "", line_clean)
+        if len(alpha_chars) >= 6 and alpha_chars.isupper() and not re.search(r"\d", line_clean):
+            return None
 
-        if med_match or (strength_match and not re.search(r"\b(?:HbA1c|weight|height|BP|blood pressure|pulse|creatinine)\b", line_clean, re.I)):
+        # 1. Explicit Medication (dosage form keyword like Tab/Cap/Inj/Syp/Oint)
+        med_match = re.search(r"(?:Tab|Tablet|Cap|Capsule|Inj|Injection|Syp|Syrup|Oint|Ointment|Drops)\b\.?\s+([A-Za-z0-9\-\+ ]+)", line_clean, re.I)
+        if med_match:
             return cls._parse_medication(line_clean, page_num, bbox)
 
-        # 2. Check for Lab Tests / Diagnostics
+        # 2. Check for Emergency / Dietary / General Care Instructions BEFORE bare strength or generic "report" matching
+        # (prevents "Salt restriction < 2g/day" from becoming medication "Strict low 2g", and "Report immediately to emergency" from becoming LAB_ORDER)
+        if re.search(
+            r"\b(?:emergency|report immediately|seek immediate|sudden breathlessness|chest discomfort|red flag|diet|diabetic diet|sodium|salt restriction|weight charting|blood pressure and body weight|wound|dressing|suture|rest|exercise|physiotherapy|avoid|take plenty of fluids)\b",
+            line_clean, re.I
+        ):
+            return cls._parse_instruction(line_clean, page_num, bbox)
+
+        # 3. Bare strength medication fallback (only if not diet/lab/vitals)
+        strength_match = re.search(r"\b(\d+(?:\.\d+)?\s*(?:mg|gm|g|ml|mcg|iu|units?|%))\b", line_clean, re.I)
+        if strength_match and not re.search(r"\b(?:HbA1c|weight|height|BP|blood pressure|pulse|creatinine|salt|sodium|diet|sugar|glucose|fasting)\b", line_clean, re.I):
+            return cls._parse_medication(line_clean, page_num, bbox)
+
+        # 4. Check for Lab Tests / Diagnostics (require specific lab phrasing for "report")
         lab_match = re.search(
-            r"\b(?:Repeat|Review with|Test|Lab|Investigation|Report|Profile|Check|RFT|LFT|CBC|KFT|HbA1c|Creatinine|Electrolytes|ECG|ECHO|USG|Ultrasound|X-ray|MRI|CT Scan|Urine Routine|Lipid Profile|Blood Sugar|FBS|PPBS)\b",
+            r"\b(?:Repeat|Review with|Test|Lab|Laboratory|Investigation|Lab Report|Blood Report|Diagnostic Report|Profile|Check|RFT|LFT|CBC|KFT|HbA1c|Creatinine|Electrolytes|ECG|ECHO|USG|Ultrasound|X-ray|MRI|CT Scan|Urine Routine|Lipid Profile|Blood Sugar|FBS|PPBS)\b",
             line_clean, re.I
         )
         if lab_match:
             return cls._parse_lab_test(line_clean, page_num, bbox)
 
-        # 3. Check for Appointments / Follow-ups
+        # 5. Check for Appointments / Follow-ups
         appt_match = re.search(
             r"\b(?:Follow[\s\-]?up|Review|Visit|Consult|OPD|Clinic|Appointment|Come for checkup|See Dr\.?)\b",
             line_clean, re.I
@@ -95,12 +110,8 @@ class EntityExtractorService:
         if appt_match:
             return cls._parse_appointment(line_clean, page_num, bbox)
 
-        # 4. Check for General Care Instructions
-        care_match = re.search(
-            r"\b(?:Wound|Dressing|Suture|Diet|Rest|Exercise|Physiotherapy|Avoid|Take plenty of fluids|Salt restriction|Fasting)\b",
-            line_clean, re.I
-        )
-        if care_match:
+        # 6. Remaining General Care Instructions (e.g., fasting note)
+        if re.search(r"\b(?:Fasting)\b", line_clean, re.I):
             return cls._parse_instruction(line_clean, page_num, bbox)
 
         return None
@@ -187,9 +198,17 @@ class EntityExtractorService:
         }
 
     @classmethod
+    def _clean_title(cls, text: str, max_len: int = 120) -> str:
+        t = text.strip()
+        if len(t) <= max_len:
+            return t
+        cut = t[:max_len].rsplit(" ", 1)[0]
+        return (cut if len(cut) >= 40 else t[:max_len]).rstrip(".,;:") + "…"
+
+    @classmethod
     def _parse_lab_test(cls, line: str, page_num: int, bbox: Optional[List[float]]) -> Dict[str, Any]:
         clean_text = re.sub(r"^[\d\.\-\*\•\)\(]+\s*", "", line)
-        title = clean_text[:80].strip()
+        title = cls._clean_title(clean_text)
 
         # Date checking
         due_date, is_rel, rel_str = cls._extract_temporal_info(clean_text)
@@ -234,7 +253,7 @@ class EntityExtractorService:
     @classmethod
     def _parse_appointment(cls, line: str, page_num: int, bbox: Optional[List[float]]) -> Dict[str, Any]:
         clean_text = re.sub(r"^[\d\.\-\*\•\)\(]+\s*", "", line)
-        title = clean_text[:80].strip()
+        title = cls._clean_title(clean_text)
 
         due_date, is_rel, rel_str = cls._extract_temporal_info(clean_text)
 
@@ -282,7 +301,7 @@ class EntityExtractorService:
     @classmethod
     def _parse_instruction(cls, line: str, page_num: int, bbox: Optional[List[float]]) -> Dict[str, Any]:
         clean_text = re.sub(r"^[\d\.\-\*\•\)\(]+\s*", "", line)
-        title = clean_text[:80].strip()
+        title = cls._clean_title(clean_text)
 
         due_date, is_rel, rel_str = cls._extract_temporal_info(clean_text)
         due_time = cls._extract_time(clean_text)

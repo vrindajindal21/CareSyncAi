@@ -20,6 +20,10 @@ class ConflictDetectorService:
             # Clear previous transient conflict flags
             task.conflict_flag = None
 
+            # Ignore rejected/discarded or completed tasks for active conflict analysis
+            if task.verification_status in ("REJECTED", "COMPLETED"):
+                continue
+
             # 1. Check relative date ambiguity
             if task.is_relative_date and not task.due_date:
                 task.conflict_flag = f"Unanchored Relative Date: Requires anchor date for '{task.relative_date_string}'"

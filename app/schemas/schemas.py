@@ -66,6 +66,7 @@ class CaregiverOut(BaseModel):
 # Source Reference & Entities
 class SourceReferenceOut(BaseModel):
     id: str
+    document_id: Optional[str] = None
     page_number: int
     bounding_box: Optional[str] = None
     verbatim_source_text: str
@@ -116,11 +117,26 @@ class TaskCreate(BaseModel):
 class TaskVerifyAction(BaseModel):
     action: str  # APPROVE, REJECT, EDIT
     title: Optional[str] = None
+    description: Optional[str] = None
+    task_type: Optional[str] = None
     confirmed_date: Optional[date] = None
+    due_time: Optional[time] = None
     dosage: Optional[str] = None
     frequency: Optional[str] = None
     duration: Optional[str] = None
     clarification_notes: Optional[str] = None
+
+class TaskUpdate(BaseModel):
+    title: Optional[str] = None
+    description: Optional[str] = None
+    task_type: Optional[str] = None
+    due_date: Optional[date] = None
+    due_time: Optional[time] = None
+    dosage: Optional[str] = None
+    frequency: Optional[str] = None
+    duration: Optional[str] = None
+    verification_status: Optional[str] = None
+    notes: Optional[str] = None
 
 class TaskCompleteAction(BaseModel):
     completed: bool = True

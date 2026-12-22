@@ -1,10 +1,13 @@
+import os
+import shutil
 from typing import List
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 
+from app.config import settings
 from app.database import get_db
 from app.models.models import (
-    User, PatientProfile, CaregiverRelationship,
+    User, PatientProfile, CaregiverRelationship, MedicalDocument,
     RelationshipStatus, PermissionLevel, UserRole
 )
 from app.schemas.schemas import (
@@ -207,3 +210,31 @@ def revoke_caregiver(
     rel.status = RelationshipStatus.REVOKED.value
     db.commit()
     return {"message": "Caregiver permission revoked successfully."}
+
+@router.delete("/{patient_id}", status_code=status.HTTP_200_OK)
+def delete_patient_profile(
+    patient_id: str,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Deletes a patient profile and cascades removal of all linked documents,
+    rendered previews, extracted entities, tasks, audits, reminders, and caregiver links.
+    """
+    patient = check_patient_access(patient_id, current_user, db, required_permission="EDIT_APPROVE")
+
+    # Remove physical uploaded files and rendered PNG folders
+    docs = db.query(MedicalDocument).filter(MedicalDocument.patient_id == patient_id).all()
+    for doc in docs:
+        if doc.file_path and os.path.exists(doc.file_path):
+            try:
+                os.remove(doc.file_path)
+            except Exception:
+                pass
+        render_folder = os.path.join(settings.RENDER_DIR, doc.id)
+        if os.path.exists(render_folder):
+            shutil.rmtree(render_folder, ignore_errors=True)
+
+    db.delete(patient)
+    db.commit()
+    return {"message": f"Patient profile '{patient.full_name}' and all linked documents deleted."}

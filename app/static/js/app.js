@@ -88,9 +88,41 @@ const CareSync = {
     logout() {
       CareSync.state.token = null;
       CareSync.state.user = null;
+      CareSync.state.patients = [];
+      CareSync.state.activePatientId = null;
       localStorage.removeItem("caresync_token");
+      localStorage.removeItem("caresync_active_patient_id");
+      CareSync.resetPatientUI();
       CareSync.ui.renderAuthPrompt();
     }
+  },
+
+  resetPatientUI() {
+    CareSync.state.allTasks = [];
+    CareSync.state.timelineTasks = [];
+    CareSync.state.reviewDocId = null;
+    CareSync.state.reviewRenders = [];
+    CareSync.state.activeReviewTask = null;
+
+    if (CareSync.reminders) {
+      CareSync.reminders.activeSlot = null;
+      CareSync.reminders.slots = { morning: [], afternoon: [], evening: [], night: [] };
+      document.querySelectorAll(".pill-slot").forEach(el => el.classList.remove("active"));
+      const detail = document.getElementById("pillSlotDetail");
+      if (detail) {
+        detail.style.display = "none";
+        detail.innerHTML = "";
+      }
+    }
+
+    if (CareSync.assistant && CareSync.assistant.resetChat) {
+      CareSync.assistant.resetChat();
+    }
+
+    const explainer = document.getElementById("plainEnglishExplainer");
+    if (explainer) explainer.style.display = "none";
+    const explainerText = document.getElementById("plainEnglishText");
+    if (explainerText) explainerText.innerHTML = "";
   },
 
   async init() {
@@ -126,9 +158,8 @@ const CareSync = {
         localStorage.setItem("caresync_active_patient_id", CareSync.state.activePatientId);
       }
 
+      CareSync.resetPatientUI();
       CareSync.ui.renderPatientDropdown();
-      await CareSync.loadTimeline();
-      await CareSync.loadDocuments();
       CareSync.ui.switchView("dashboard");
     } catch (e) {
       console.error("Init error:", e);
@@ -290,11 +321,19 @@ const CareSync = {
         </option>
       `).join("");
 
-      select.onchange = (e) => {
+      select.onchange = async (e) => {
         CareSync.state.activePatientId = e.target.value;
         localStorage.setItem("caresync_active_patient_id", CareSync.state.activePatientId);
-        CareSync.loadTimeline();
-        CareSync.loadDocuments();
+        CareSync.resetPatientUI();
+        await CareSync.loadTimeline();
+        await CareSync.loadDocuments();
+        if (CareSync.state.activeView === "reports") {
+          await CareSync.reports.load();
+        } else if (CareSync.state.activeView === "settings") {
+          await CareSync.settings.load();
+        } else if (CareSync.state.activeView === "review") {
+          CareSync.ui.switchView("dashboard");
+        }
       };
     },
 
@@ -392,7 +431,8 @@ const CareSync = {
 
       let dateDisplay = "";
       if (t.due_date) {
-        dateDisplay = `📅 Due: <strong>${esc(t.due_date)}</strong>`;
+        const formattedTime = CareSync.ui.formatTime(t.due_time);
+        dateDisplay = `📅 Due: <strong>${esc(t.due_date)}${formattedTime ? ` at ${esc(formattedTime)}` : ""}</strong>`;
       } else if (t.is_relative_date) {
         dateDisplay = `⏳ Relative Timeframe: <strong>${esc(t.relative_date_string) || "Pending Date Anchor"}</strong>`;
       } else {
@@ -413,17 +453,25 @@ const CareSync = {
         `;
       }
 
+      let descMarkup = "";
+      if (t.description && !t.description.startsWith("Source: ")) {
+        descMarkup = `<div class="task-details" style="color: var(--text-primary);">${esc(t.description)}</div>`;
+      }
+
       let actionButtons = "";
       if (isUnverified || isFlagged) {
         actionButtons = `
-          <div class="task-actions">
+          <div class="task-actions" style="flex-wrap: wrap;">
             <button class="btn btn-sm btn-success" onclick="CareSync.tasks.quickApprove('${esc(t.id)}')">
               ✓ Approve Task
+            </button>
+            <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.openEditTaskModal('${esc(t.id)}')">
+              ✏️ Edit
             </button>
             <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.openSideBySideReview('${esc(t.extracted_entity_id)}', '${esc(t.id)}')">
               🔍 Inspect Source
             </button>
-            ${t.is_relative_date ? `
+            ${(t.is_relative_date && !t.due_date) ? `
               <button class="btn btn-sm" style="background: #E0E7FF; color: #3730A3;" onclick="CareSync.ui.openDateAnchorModalById('${esc(t.id)}')">
                 📅 Set Anchor Date
               </button>
@@ -435,11 +483,24 @@ const CareSync = {
         `;
       } else {
         actionButtons = `
-          <div class="task-actions">
+          <div class="task-actions" style="flex-wrap: wrap;">
             <label style="display: flex; align-items: center; gap: 8px; cursor: pointer; font-size: 14px; font-weight: 500;">
               <input type="checkbox" ${isCompleted ? "checked" : ""} onchange="CareSync.tasks.toggleComplete('${esc(t.id)}', this.checked)" style="width: 18px; height: 18px; cursor: pointer;">
               ${isCompleted ? "Marked Complete" : "Mark as Completed"}
             </label>
+            <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.openEditTaskModal('${esc(t.id)}')">
+              ✏️ Edit
+            </button>
+            ${(t.is_relative_date && !t.due_date) ? `
+              <button class="btn btn-sm" style="background: #E0E7FF; color: #3730A3;" onclick="CareSync.ui.openDateAnchorModalById('${esc(t.id)}')">
+                📅 Set Anchor Date
+              </button>
+            ` : ""}
+            ${!isRejected ? `
+              <button class="btn btn-sm btn-danger" onclick="CareSync.tasks.rejectTask('${esc(t.id)}')">
+                Discard
+              </button>
+            ` : ""}
             ${sourceLink ? `<span style="margin-left: auto;">${sourceLink}</span>` : ""}
           </div>
         `;
@@ -461,14 +522,15 @@ const CareSync = {
           </div>
 
           ${conflictMarkup}
+          ${descMarkup}
 
-          ${(t.dosage || t.frequency || t.duration) ? `
-            <div class="task-details">
-              ${t.dosage ? `<strong>Dose:</strong> ${esc(t.dosage)} &nbsp;|&nbsp; ` : ""}
-              ${t.frequency ? `<strong>Frequency:</strong> ${esc(t.frequency)} &nbsp;|&nbsp; ` : ""}
-              ${t.duration ? `<strong>Duration:</strong> ${esc(t.duration)}` : ""}
-            </div>
-          ` : ""}
+          ${(() => {
+            const bits = [];
+            if (t.dosage) bits.push(`<strong>Dose:</strong> ${esc(t.dosage)}`);
+            if (t.frequency) bits.push(`<strong>Frequency:</strong> ${esc(t.frequency)}`);
+            if (t.duration) bits.push(`<strong>Duration:</strong> ${esc(t.duration)}`);
+            return bits.length ? `<div class="task-details">${bits.join(" &nbsp;|&nbsp; ")}</div>` : "";
+          })()}
 
           <div class="task-meta">
             <span>${dateDisplay}</span>
@@ -495,11 +557,16 @@ const CareSync = {
           <div style="font-weight: 600; color: var(--text-primary); word-break: break-all;">
             📄 ${esc(d.original_filename)}
           </div>
-          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px; font-size: 12px; color: var(--text-muted);">
+          <div style="display: flex; justify-content: space-between; align-items: center; margin-top: 4px; font-size: 12px; color: var(--text-muted); gap: 8px;">
             <span>${esc(d.processing_status)} (${d.entities_count} tasks)</span>
-            <a onclick="CareSync.ui.openDocumentReview('${esc(d.id)}')" style="color: var(--primary); font-weight: 600; cursor: pointer;">
-              Review →
-            </a>
+            <div style="display: flex; align-items: center; gap: 10px;">
+              <a onclick="CareSync.ui.openDocumentReview('${esc(d.id)}')" style="color: var(--primary); font-weight: 600; cursor: pointer;">
+                Review →
+              </a>
+              <a onclick="CareSync.documents.deleteDocument('${esc(d.id)}')" style="color: #DC2626; font-weight: 600; cursor: pointer;" title="Delete document and draft tasks">
+                🗑 Delete
+              </a>
+            </div>
           </div>
         </div>
       `).join("");
@@ -602,6 +669,18 @@ const CareSync = {
       }
     },
 
+    formatTime(timeStr) {
+      if (!timeStr) return "";
+      const parts = String(timeStr).split(":");
+      if (parts.length < 2) return timeStr;
+      let h = parseInt(parts[0], 10);
+      const m = parts[1];
+      if (Number.isNaN(h)) return timeStr;
+      const ampm = h >= 12 ? "PM" : "AM";
+      h = h % 12 || 12;
+      return `${String(h).padStart(2, "0")}:${m} ${ampm}`;
+    },
+
     async openSideBySideReview(entityId, taskId) {
       CareSync.ui.switchView("review");
       const source = CareSync.state.allTasks.length ? CareSync.state.allTasks : CareSync.state.timelineTasks;
@@ -609,12 +688,15 @@ const CareSync = {
       CareSync.state.activeReviewTask = task;
 
       if (task && task.source_reference) {
-        // Load renders and remember docId so approve/reject refreshes cleanly
+        // Prefer the exact document_id bound to this task's source reference
         const docs = await CareSync.api.request(`/documents/patient/${CareSync.state.activePatientId}`);
         if (docs.length > 0) {
-          const docId = CareSync.state.reviewDocId && docs.some(d => d.id === CareSync.state.reviewDocId)
-            ? CareSync.state.reviewDocId
-            : docs[0].id;
+          const refDocId = task.source_reference.document_id;
+          const docId = (refDocId && docs.some(d => d.id === refDocId))
+            ? refDocId
+            : (CareSync.state.reviewDocId && docs.some(d => d.id === CareSync.state.reviewDocId)
+                ? CareSync.state.reviewDocId
+                : docs[0].id);
           CareSync.state.reviewDocId = docId;
           const renders = await CareSync.api.request(`/documents/${docId}/renders`);
           CareSync.state.reviewRenders = renders.pages || [];
@@ -646,10 +728,17 @@ const CareSync = {
       }
     },
 
+    formatStatusLabel(statusVal) {
+      if (statusVal === "FLAGGED_AMBIGUOUS") return "NEEDS CLARIFICATION";
+      return statusVal || "";
+    },
+
     renderCanvasPage() {
       const img = document.getElementById("canvasPageImg");
       const pageIndicator = document.getElementById("canvasPageNum");
       const highlight = document.getElementById("canvasHighlightBox");
+      const prevBtn = document.getElementById("canvasPrevBtn");
+      const nextBtn = document.getElementById("canvasNextBtn");
 
       if (highlight) highlight.style.display = "none";
 
@@ -658,9 +747,13 @@ const CareSync = {
         const pageUrl = CareSync.state.reviewRenders[pageIdx] || CareSync.state.reviewRenders[0];
         if (img) img.src = pageUrl;
         if (pageIndicator) pageIndicator.textContent = `Page ${CareSync.state.currentPage} of ${CareSync.state.reviewRenders.length}`;
+        if (prevBtn) prevBtn.disabled = CareSync.state.currentPage <= 1;
+        if (nextBtn) nextBtn.disabled = CareSync.state.currentPage >= CareSync.state.reviewRenders.length;
       } else {
         if (img) img.src = "";
         if (pageIndicator) pageIndicator.textContent = "No preview available";
+        if (prevBtn) prevBtn.disabled = true;
+        if (nextBtn) nextBtn.disabled = true;
       }
     },
 
@@ -669,19 +762,36 @@ const CareSync = {
       const img = document.getElementById("canvasPageImg");
       if (!box || !img || !bbox || bbox.length < 4) return;
 
-      // Coordinate mapping
-      // bbox: [x0, y0, x1, y1] from PDF points (standard 612x792)
-      // Map to percentage of image
+      // Coordinate mapping from PDF points (standard letter 612x792) to image percentages
       const leftPct = (bbox[0] / 612) * 100;
-      const topPct = (bbox[1] / 792) * 100;
+      const topPct = ((bbox[1] - 2) / 792) * 100;
       const widthPct = ((bbox[2] - bbox[0]) / 612) * 100;
-      const heightPct = ((bbox[3] - bbox[1]) / 792) * 100;
+      const heightPct = ((bbox[3] - bbox[1] + 4) / 792) * 100;
 
-      box.style.left = `${Math.max(2, leftPct)}%`;
-      box.style.top = `${Math.max(2, topPct)}%`;
-      box.style.width = `${Math.min(96, widthPct + 4)}%`;
-      box.style.height = `${Math.max(4, heightPct + 2)}%`;
+      box.style.left = `${Math.max(1, leftPct - 0.5)}%`;
+      box.style.top = `${Math.max(0.5, topPct)}%`;
+      box.style.width = `${Math.min(98, widthPct + 1.5)}%`;
+      box.style.height = `${Math.max(2, heightPct)}%`;
       box.style.display = "block";
+    },
+
+    focusReviewCard(taskId) {
+      const source = CareSync.state.allTasks.length ? CareSync.state.allTasks : CareSync.state.timelineTasks;
+      const task = source.find(t => t.id === taskId);
+      if (!task || !task.source_reference) return;
+      CareSync.state.activeReviewTask = task;
+      const targetPage = task.source_reference.page_number || 1;
+      if (CareSync.state.currentPage !== targetPage) {
+        CareSync.state.currentPage = targetPage;
+        CareSync.ui.renderCanvasPage();
+      }
+      if (task.source_reference.bounding_box) {
+        try {
+          CareSync.ui.highlightBBox(JSON.parse(task.source_reference.bounding_box));
+        } catch (e) {
+          console.warn("Invalid bounding box JSON:", e);
+        }
+      }
     },
 
     renderReviewTaskCard(t) {
@@ -691,14 +801,28 @@ const CareSync = {
       const isRejected = t.verification_status === "REJECTED";
       const badgeClass = isApproved ? "badge-approved" : (isCompleted ? "badge-completed" : (isFlagged || isRejected ? "badge-flagged" : "badge-unverified"));
       const esc = CareSync.ui.escapeHtml;
+      const formattedTime = CareSync.ui.formatTime(t.due_time);
+      const metaBits = [];
+      if (t.dosage) metaBits.push(`Dose: <strong>${esc(t.dosage)}</strong>`);
+      if (t.frequency) metaBits.push(`Freq: <strong>${esc(t.frequency)}</strong>`);
+      if (t.duration) metaBits.push(`Duration: <strong>${esc(t.duration)}</strong>`);
+      if (t.due_date) metaBits.push(`Due: <strong>${esc(t.due_date)}${formattedTime ? ` ${esc(formattedTime)}` : ""}</strong>`);
+      else if (t.is_relative_date) metaBits.push(`Relative: <strong>${esc(t.relative_date_string || "Pending anchor")}</strong>`);
       return `
-        <div class="task-card ${(isApproved || isCompleted) ? "" : (isFlagged ? "card-flagged" : "card-unverified")}" id="review-card-${esc(t.id)}" style="margin-bottom: 16px;">
+        <div class="task-card ${(isApproved || isCompleted) ? "" : (isFlagged ? "card-flagged" : "card-unverified")}" id="review-card-${esc(t.id)}" style="margin-bottom: 16px; cursor: ${t.source_reference ? "pointer" : "default"};" ${t.source_reference ? `onclick="if (!event.target.closest('button')) CareSync.ui.focusReviewCard('${esc(t.id)}')"` : ""}>
           <div class="task-header">
-            <span style="font-weight: 700; color: var(--primary);">${esc(t.title)}</span>
-            <span class="badge ${badgeClass}">${esc(t.verification_status)}</span>
+            <div>
+              <span style="font-weight: 700; color: var(--primary);">${esc(t.title)}</span>
+              <div style="font-size: 11.5px; color: var(--text-muted);">${esc(t.task_type)}</div>
+            </div>
+            <span class="badge ${badgeClass}">${esc(CareSync.ui.formatStatusLabel(t.verification_status))}</span>
           </div>
 
-          <div style="font-size: 13.5px; color: var(--text-secondary); margin: 6px 0;">
+          ${t.conflict_flag ? `<div class="conflict-alert">⚠️ ${esc(t.conflict_flag)}</div>` : ""}
+
+          ${metaBits.length ? `<div style="font-size: 13px; color: var(--text-primary); margin: 6px 0;">${metaBits.join(" &nbsp;|&nbsp; ")}</div>` : ""}
+
+          <div style="font-size: 13px; color: var(--text-secondary); margin: 4px 0;">
             ${esc(t.description) || ""}
           </div>
 
@@ -708,14 +832,18 @@ const CareSync = {
             </div>
           ` : ""}
 
-          <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap;">
+          <div style="display: flex; gap: 8px; margin-top: 10px; flex-wrap: wrap; align-items: center;">
             ${(!isApproved && !isCompleted && !isRejected) ? `
               <button class="btn btn-sm btn-success" onclick="CareSync.tasks.quickApprove('${esc(t.id)}')">
                 ✓ Confirm & Approve
               </button>
             ` : `<span style="font-size: 13px; color: ${isRejected ? "#DC2626" : "#16A34A"}; font-weight: 600;">${isRejected ? "✕ Rejected" : (isCompleted ? "✓ Completed" : "✓ Approved on Timeline")}</span>`}
+
+            <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.openEditTaskModal('${esc(t.id)}')">
+              ✏️ Edit
+            </button>
             
-            ${t.is_relative_date ? `
+            ${(t.is_relative_date && !t.due_date) ? `
               <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.openDateAnchorModalById('${esc(t.id)}')">
                 📅 Set Anchor Date
               </button>
@@ -731,6 +859,27 @@ const CareSync = {
       `;
     },
 
+    openEditTaskModal(taskId) {
+      const source = CareSync.state.allTasks.length ? CareSync.state.allTasks : CareSync.state.timelineTasks;
+      const task = source.find(t => t.id === taskId);
+      if (!task) {
+        CareSync.ui.showToast("Task not found.", "error");
+        return;
+      }
+      document.getElementById("editTaskId").value = task.id;
+      document.getElementById("editTaskTitle").value = task.title || "";
+      document.getElementById("editTaskType").value = task.task_type || "GENERAL";
+      document.getElementById("editTaskStatus").value = task.verification_status || "UNVERIFIED";
+      document.getElementById("editTaskDate").value = task.due_date || "";
+      document.getElementById("editTaskTime").value = task.due_time ? String(task.due_time).slice(0, 5) : "";
+      document.getElementById("editTaskDosage").value = task.dosage || "";
+      document.getElementById("editTaskFrequency").value = task.frequency || "";
+      document.getElementById("editTaskDuration").value = task.duration || "";
+      document.getElementById("editTaskDescription").value = task.description || "";
+      document.getElementById("editTaskAuditNote").value = "";
+      CareSync.ui.openModal("editTaskModal");
+    },
+
     openDateAnchorModalById(taskId) {
       const source = CareSync.state.allTasks.length ? CareSync.state.allTasks : CareSync.state.timelineTasks;
       const task = source.find(t => t.id === taskId);
@@ -740,6 +889,25 @@ const CareSync = {
     openDateAnchorModal(taskId, relString) {
       document.getElementById("anchorTaskId").value = taskId;
       document.getElementById("anchorRelativeText").textContent = relString || "in 2 weeks";
+
+      // Parse interval days from relative string (e.g., "after 3 months" -> 90, "in 2 weeks" -> 14)
+      const rel = (relString || "").toLowerCase();
+      let days = 14;
+      const daysMatch = rel.match(/(\d+)\s+days?/);
+      const weeksMatch = rel.match(/(\d+)\s+weeks?/);
+      const monthsMatch = rel.match(/(\d+)\s+months?/);
+      if (daysMatch) days = parseInt(daysMatch[1], 10);
+      else if (weeksMatch) days = parseInt(weeksMatch[1], 10) * 7;
+      else if (monthsMatch) days = parseInt(monthsMatch[1], 10) * 30;
+      else if (rel.includes("next week") || rel.includes("a week") || rel.includes("one week")) days = 7;
+      else if (rel.includes("a month") || rel.includes("one month")) days = 30;
+
+      const dateInput = document.getElementById("anchorDateInput");
+      if (dateInput && !dateInput.value) {
+        dateInput.value = new Date().toISOString().split("T")[0];
+      }
+      document.getElementById("anchorDaysInput").value = days;
+      CareSync.tasks.updateAnchorPreview();
       CareSync.ui.openModal("dateAnchorModal");
     }
   },
@@ -784,20 +952,69 @@ const CareSync = {
       await CareSync.loadTimeline();
     },
 
+    updateAnchorPreview() {
+      const anchorDateStr = document.getElementById("anchorDateInput").value;
+      const targetDays = parseInt(document.getElementById("anchorDaysInput").value, 10) || 0;
+      const previewEl = document.getElementById("anchorPreviewText");
+      if (!previewEl) return;
+      if (!anchorDateStr || targetDays <= 0) {
+        previewEl.textContent = "Select anchor date and interval days";
+        return;
+      }
+      const anchor = new Date(anchorDateStr + "T00:00:00");
+      anchor.setDate(anchor.getDate() + targetDays);
+      const y = anchor.getFullYear();
+      const m = String(anchor.getMonth() + 1).padStart(2, "0");
+      const d = String(anchor.getDate()).padStart(2, "0");
+      previewEl.textContent = `${y}-${m}-${d}`;
+    },
+
+    async saveEdit(e) {
+      e.preventDefault();
+      const taskId = document.getElementById("editTaskId").value;
+      const payload = {
+        title: document.getElementById("editTaskTitle").value.trim(),
+        task_type: document.getElementById("editTaskType").value,
+        verification_status: document.getElementById("editTaskStatus").value,
+        due_date: document.getElementById("editTaskDate").value || null,
+        due_time: document.getElementById("editTaskTime").value ? `${document.getElementById("editTaskTime").value}:00` : null,
+        dosage: document.getElementById("editTaskDosage").value.trim() || null,
+        frequency: document.getElementById("editTaskFrequency").value.trim() || null,
+        duration: document.getElementById("editTaskDuration").value.trim() || null,
+        description: document.getElementById("editTaskDescription").value.trim() || null,
+        notes: document.getElementById("editTaskAuditNote").value.trim() || null
+      };
+
+      if (!payload.title) {
+        CareSync.ui.showToast("Task title cannot be empty.", "error");
+        return;
+      }
+
+      await CareSync.api.request(`/tasks/${taskId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload)
+      });
+
+      CareSync.ui.closeModal("editTaskModal");
+      CareSync.ui.showToast("Task details updated!", "success");
+      await CareSync.loadTimeline();
+      CareSync.tasks.refreshReviewCardsIfOpen();
+    },
+
     async confirmDateAnchor(e) {
       e.preventDefault();
       const taskId = document.getElementById("anchorTaskId").value;
       const anchorDateStr = document.getElementById("anchorDateInput").value;
-      const targetDays = parseInt(document.getElementById("anchorDaysInput").value) || 14;
+      const targetDays = parseInt(document.getElementById("anchorDaysInput").value, 10) || 14;
 
       if (!anchorDateStr) {
         alert("Please select the discharge anchor date.");
         return;
       }
 
-      const anchor = new Date(anchorDateStr);
+      const anchor = new Date(anchorDateStr + "T00:00:00");
       anchor.setDate(anchor.getDate() + targetDays);
-      const calculatedDate = anchor.toISOString().split("T")[0];
+      const calculatedDate = `${anchor.getFullYear()}-${String(anchor.getMonth() + 1).padStart(2, "0")}-${String(anchor.getDate()).padStart(2, "0")}`;
 
       await CareSync.api.request(`/tasks/${taskId}/verify`, {
         method: "PATCH",
@@ -819,8 +1036,13 @@ const CareSync = {
     async handleUpload(e) {
       e.preventDefault();
       const fileInput = document.getElementById("docFileInput");
+      const statusEl = document.getElementById("uploadStatusMessage");
       if (!fileInput.files || fileInput.files.length === 0) {
-        alert("Please select a file to upload.");
+        CareSync.ui.showToast("Please select a file to upload.", "error");
+        if (statusEl) {
+          statusEl.style.display = "block";
+          statusEl.textContent = "Please select a PDF, PNG, or JPG file before uploading.";
+        }
         return;
       }
 
@@ -830,7 +1052,6 @@ const CareSync = {
       formData.append("document_type", document.getElementById("docTypeSelect").value);
       formData.append("file", file);
 
-      const statusEl = document.getElementById("uploadStatusMessage");
       statusEl.style.display = "block";
       statusEl.textContent = "Uploading and extracting medical entities...";
 
@@ -855,6 +1076,24 @@ const CareSync = {
         }, 1200);
       } catch (err) {
         statusEl.textContent = `Upload failed: ${err.message}`;
+      }
+    },
+
+    async deleteDocument(docId) {
+      if (!confirm("Delete this document, its preview pages, and any unverified draft tasks?")) return;
+      try {
+        await CareSync.api.request(`/documents/${docId}`, { method: "DELETE" });
+        CareSync.ui.showToast("Document deleted!", "info");
+        if (CareSync.state.reviewDocId === docId) {
+          CareSync.state.reviewDocId = null;
+        }
+        await CareSync.loadTimeline();
+        await CareSync.loadDocuments();
+        if (CareSync.state.activeView === "reports") {
+          await CareSync.reports.load();
+        }
+      } catch (err) {
+        // Error toast already shown in request helper
       }
     }
   },
@@ -918,11 +1157,69 @@ const CareSync = {
       });
       CareSync.ui.showToast("Caregiver access revoked", "info");
       CareSync.settings.load();
+    },
+
+    async deletePatientProfile() {
+      const patientId = CareSync.state.activePatientId;
+      if (!patientId) return;
+      const patient = CareSync.state.patients.find(p => p.id === patientId);
+      const name = patient ? patient.full_name : "this patient profile";
+      if (!confirm(`Delete profile "${name}" and ALL its linked documents, tasks, and reminders?`)) return;
+      try {
+        await CareSync.api.request(`/patients/${patientId}`, { method: "DELETE" });
+        CareSync.ui.showToast(`Deleted profile: ${name}`, "info");
+        CareSync.resetPatientUI();
+        CareSync.state.activePatientId = null;
+        localStorage.removeItem("caresync_active_patient_id");
+        await CareSync.init();
+      } catch (err) {
+        // Error toast already shown in request helper
+      }
     }
   },
 
   assistant: {
+    resetChat() {
+      const container = document.getElementById("chatMessages");
+      if (!container) return;
+      const esc = CareSync.ui.escapeHtml;
+      const activePatient = CareSync.state.patients.find(p => p.id === CareSync.state.activePatientId);
+      const patientLabel = activePatient ? ` for <strong>${esc(activePatient.full_name)}</strong>` : "";
+      container.innerHTML = `
+        <div class="chat-bubble assistant">
+          Hello! I am your <strong>CareSync AI Assistant</strong>${patientLabel}. I read this patient's uploaded medical records to remind you of medications, explain test results, and answer questions about appointments.
+          <div style="margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--primary);">
+            Try asking:
+          </div>
+          <div style="margin-top: 6px;">
+            <span class="chat-chip" data-prompt="What medications do I need to take today?" onclick="CareSync.assistant.askPreset(this.dataset.prompt)">💊 What medications do I take?</span>
+            <span class="chat-chip" data-prompt="When is my next doctor appointment?" onclick="CareSync.assistant.askPreset(this.dataset.prompt)">🩺 When is my doctor visit?</span>
+            <span class="chat-chip" data-prompt="Explain my discharge summary in simple terms" onclick="CareSync.assistant.askPreset(this.dataset.prompt)">📋 Explain my report</span>
+            <span class="chat-chip" data-prompt="What blood tests do I need to repeat?" onclick="CareSync.assistant.askPreset(this.dataset.prompt)">🧪 What lab tests are due?</span>
+          </div>
+        </div>
+      `;
+    },
+
     askPreset(text) {
+      const normalized = (text || "").trim().toLowerCase();
+      // Route navigation/action chips directly instead of echoing them as plain text
+      if (normalized === "open timeline" || normalized === "view full timeline") {
+        CareSync.ui.switchView("dashboard");
+        return;
+      }
+      if (normalized === "upload document") {
+        CareSync.ui.switchView("upload");
+        return;
+      }
+      if (normalized === "export to calendar (.ics)") {
+        CareSync.exportICS();
+        return;
+      }
+      if (normalized === "mark today's meds taken") {
+        CareSync.reminders.quickMarkTaken();
+        return;
+      }
       const input = document.getElementById("chatInputField");
       if (input) {
         input.value = text;
@@ -933,6 +1230,7 @@ const CareSync = {
     async handleSubmit(e) {
       if (e && e.preventDefault) e.preventDefault();
       const input = document.getElementById("chatInputField");
+      const sendBtn = document.getElementById("chatSendBtn");
       const text = input ? input.value.trim() : "";
       if (!text || !CareSync.state.activePatientId) return;
 
@@ -946,6 +1244,7 @@ const CareSync = {
         </div>
       `;
       input.value = "";
+      if (sendBtn) sendBtn.disabled = true;
       container.scrollTop = container.scrollHeight;
 
       // Typing indicator
@@ -970,7 +1269,7 @@ const CareSync = {
         if (typingEl) typingEl.remove();
 
         // Convert basic markdown formatting to HTML
-        let formatted = esc(res.reply)
+        let formatted = esc(res.reply || "")
           .replace(/### (.*?)\n/g, "<h4 style='color: var(--primary); margin: 6px 0;'>$1</h4>")
           .replace(/\*\*(.*?)\*\*/g, "<strong>$1</strong>")
           .replace(/\*(.*?)\*/g, "<em>$1</em>")
@@ -997,6 +1296,8 @@ const CareSync = {
         if (typingEl) {
           typingEl.textContent = `Sorry, I encountered an error checking your records: ${err.message}`;
         }
+      } finally {
+        if (sendBtn) sendBtn.disabled = false;
       }
     },
 
@@ -1030,66 +1331,155 @@ const CareSync = {
   },
 
   reminders: {
+    activeSlot: null,
+    snoozedUntil: null,
+    slots: { morning: [], afternoon: [], evening: [], night: [] },
+    slotMeta: {
+      morning: { label: "Morning", time: "08:00 AM", icon: "🌅" },
+      afternoon: { label: "Afternoon", time: "01:00 PM", icon: "☀️" },
+      evening: { label: "Evening", time: "07:00 PM", icon: "🌙" },
+      night: { label: "Bedtime", time: "10:00 PM", icon: "🛏️" }
+    },
+
     refresh() {
-      const tasks = CareSync.state.allTasks.length ? CareSync.state.allTasks : CareSync.state.timelineTasks;
+      const tasks = CareSync.state.allTasks || [];
       const meds = tasks.filter(t => t.task_type === "MEDICATION" && t.verification_status !== "REJECTED");
 
-      let morningMeds = [];
-      let afternoonMeds = [];
-      let eveningMeds = [];
-      let nightMeds = [];
+      const morningMeds = [];
+      const afternoonMeds = [];
+      const eveningMeds = [];
+      const nightMeds = [];
 
       for (const m of meds) {
         const freq = (m.frequency || "").toLowerCase();
-        const title = m.title;
         let matched = false;
 
         if (freq.includes("od") || freq.includes("morning") || freq.includes("breakfast") || freq.includes("once")) {
-          morningMeds.push(title);
+          morningMeds.push(m);
           matched = true;
         }
-        if (freq.includes("bd") || freq.includes("lunch") || freq.includes("afternoon") || freq.includes("twice")) {
-          morningMeds.push(title);
-          afternoonMeds.push(title);
+        if (freq.includes("bd") || freq.includes("twice")) {
+          if (!morningMeds.includes(m)) morningMeds.push(m);
+          if (!eveningMeds.includes(m)) eveningMeds.push(m);
+          matched = true;
+        }
+        if (freq.includes("lunch") || freq.includes("afternoon")) {
+          if (!afternoonMeds.includes(m)) afternoonMeds.push(m);
           matched = true;
         }
         if (freq.includes("tds") || freq.includes("thrice")) {
-          morningMeds.push(title);
-          afternoonMeds.push(title);
-          eveningMeds.push(title);
+          if (!morningMeds.includes(m)) morningMeds.push(m);
+          if (!afternoonMeds.includes(m)) afternoonMeds.push(m);
+          if (!eveningMeds.includes(m)) eveningMeds.push(m);
           matched = true;
         }
         if (freq.includes("bedtime") || freq.includes("night") || freq.includes("hs")) {
-          nightMeds.push(title);
+          nightMeds.push(m);
           matched = true;
         }
         if (!matched) {
-          morningMeds.push(title);
+          morningMeds.push(m);
         }
       }
 
-      // Update slot pill counts
-      const mEl = document.getElementById("count-morning");
-      if (mEl) mEl.textContent = `${morningMeds.length} Meds`;
-      const aEl = document.getElementById("count-afternoon");
-      if (aEl) aEl.textContent = `${afternoonMeds.length} Meds`;
-      const eEl = document.getElementById("count-evening");
-      if (eEl) eEl.textContent = `${eveningMeds.length} Meds`;
-      const nEl = document.getElementById("count-night");
-      if (nEl) nEl.textContent = `${nightMeds.length} Meds`;
+      CareSync.reminders.slots = {
+        morning: morningMeds,
+        afternoon: afternoonMeds,
+        evening: eveningMeds,
+        night: nightMeds
+      };
 
-      // Update ticker
+      const fmt = (n) => n === 1 ? "1 Med" : `${n} Meds`;
+      const mEl = document.getElementById("count-morning");
+      if (mEl) mEl.textContent = fmt(morningMeds.length);
+      const aEl = document.getElementById("count-afternoon");
+      if (aEl) aEl.textContent = fmt(afternoonMeds.length);
+      const eEl = document.getElementById("count-evening");
+      if (eEl) eEl.textContent = fmt(eveningMeds.length);
+      const nEl = document.getElementById("count-night");
+      if (nEl) nEl.textContent = fmt(nightMeds.length);
+
+      if (CareSync.reminders.activeSlot) {
+        CareSync.reminders.renderSlotDetail(CareSync.reminders.activeSlot);
+      }
+
+      // Update ticker (preserve active snooze state)
       const nextMed = meds.find(m => m.verification_status !== "COMPLETED");
       const tickerText = document.getElementById("reminderTickerSubtext");
       if (tickerText) {
-        if (nextMed) {
-          tickerText.textContent = `${nextMed.title} ${nextMed.dosage || ""} - ${nextMed.frequency || "Take as directed"}`;
+        if (CareSync.reminders.snoozedUntil && Date.now() < CareSync.reminders.snoozedUntil) {
+          tickerText.textContent = "⏳ Reminder snoozed for 15 minutes. Will alert again soon.";
+        } else if (nextMed) {
+          const titleLower = (nextMed.title || "").toLowerCase();
+          const dosePart = nextMed.dosage && !titleLower.includes(nextMed.dosage.toLowerCase()) ? ` ${nextMed.dosage}` : "";
+          tickerText.textContent = `${nextMed.title}${dosePart} - ${nextMed.frequency || "Take as directed"}`;
         } else if (meds.length > 0) {
           tickerText.textContent = "All scheduled medications for today have been taken! Great job.";
         } else {
           tickerText.textContent = "Upload a prescription or discharge note to activate time-to-time reminders.";
         }
       }
+    },
+
+    selectSlot(slotKey) {
+      if (CareSync.reminders.activeSlot === slotKey) {
+        CareSync.reminders.activeSlot = null;
+        document.querySelectorAll(".pill-slot").forEach(el => el.classList.remove("active"));
+        const detail = document.getElementById("pillSlotDetail");
+        if (detail) detail.style.display = "none";
+        return;
+      }
+
+      CareSync.reminders.activeSlot = slotKey;
+      document.querySelectorAll(".pill-slot").forEach(el => el.classList.remove("active"));
+      const card = document.getElementById(`slot-${slotKey}`);
+      if (card) card.classList.add("active");
+      CareSync.reminders.renderSlotDetail(slotKey);
+    },
+
+    renderSlotDetail(slotKey) {
+      const detail = document.getElementById("pillSlotDetail");
+      if (!detail) return;
+      const meta = CareSync.reminders.slotMeta[slotKey];
+      const list = CareSync.reminders.slots[slotKey] || [];
+      const esc = CareSync.ui.escapeHtml;
+
+      let body = "";
+      if (list.length === 0) {
+        body = `<div style="font-size: 13.5px; color: var(--text-muted); padding: 6px 0;">No medications scheduled for ${esc(meta.label)} (${esc(meta.time)}). Upload a prescription or discharge summary to populate this schedule.</div>`;
+      } else {
+        body = list.map(m => {
+          const isCompleted = m.verification_status === "COMPLETED";
+          const statusCls = isCompleted ? "badge-completed" : (m.verification_status === "APPROVED" ? "badge-approved" : (m.verification_status === "FLAGGED_AMBIGUOUS" ? "badge-flagged" : "badge-unverified"));
+          return `
+            <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 8px 0; border-top: 1px solid var(--border-light); flex-wrap: wrap;">
+              <div>
+                <div style="font-weight: 700; color: var(--primary); font-size: 14px;">💊 ${esc(m.title)}</div>
+                <div style="font-size: 12.5px; color: var(--text-secondary);">
+                  ${m.dosage ? `Dose: <strong>${esc(m.dosage)}</strong> | ` : ""}
+                  ${esc(m.frequency || "Take as directed")}
+                  ${m.duration ? ` | ${esc(m.duration)}` : ""}
+                </div>
+              </div>
+              <div style="display: flex; align-items: center; gap: 8px;">
+                <span class="badge ${statusCls}">${esc(CareSync.ui.formatStatusLabel(m.verification_status))}</span>
+                <button class="btn btn-sm ${isCompleted ? "btn-secondary" : "btn-success"}" onclick="CareSync.tasks.toggleComplete('${esc(m.id)}', ${!isCompleted})">
+                  ${isCompleted ? "Reopen" : "✓ Mark Taken"}
+                </button>
+              </div>
+            </div>
+          `;
+        }).join("");
+      }
+
+      detail.innerHTML = `
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px;">
+          <strong style="color: var(--primary); font-size: 14px;">${esc(meta.icon)} ${esc(meta.label)} Schedule (${esc(meta.time)})</strong>
+          <button class="btn btn-sm btn-secondary" onclick="CareSync.reminders.selectSlot('${esc(slotKey)}')">Close ✕</button>
+        </div>
+        ${body}
+      `;
+      detail.style.display = "block";
     },
 
     async quickMarkTaken() {
@@ -1105,6 +1495,7 @@ const CareSync = {
     },
 
     snooze() {
+      CareSync.reminders.snoozedUntil = Date.now() + 15 * 60 * 1000;
       CareSync.ui.showToast("Reminder snoozed for 15 minutes. We will remind you shortly!", "info");
       const ticker = document.getElementById("reminderTickerSubtext");
       if (ticker) {
@@ -1147,6 +1538,9 @@ const CareSync = {
                 <span class="badge badge-approved">${esc(d.status)}</span>
                 <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.openDocumentReview('${esc(d.id)}')">
                   Inspect Source →
+                </button>
+                <button class="btn btn-sm btn-danger" onclick="CareSync.documents.deleteDocument('${esc(d.id)}')">
+                  🗑 Delete
                 </button>
               </div>
             </div>
