@@ -1,0 +1,624 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>CareSync AI — Personalized Care Timeline & AI Health Companion</title>
+  <link rel="stylesheet" href="/static/css/app.css">
+  <style>
+    /* Premium Assistant & Reminder Styles */
+    .reminder-ticker {
+      background: linear-gradient(90deg, #0D5C75 0%, #0284C7 100%);
+      color: white;
+      padding: 10px 24px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 16px;
+      font-size: 14px;
+      box-shadow: 0 2px 4px rgba(0,0,0,0.08);
+      flex-wrap: wrap;
+    }
+    .reminder-ticker-btn {
+      background: white;
+      color: #0D5C75;
+      border: none;
+      padding: 5px 12px;
+      border-radius: 6px;
+      font-weight: 700;
+      font-size: 13px;
+      cursor: pointer;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+    }
+    .pill-slot-grid {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 10px;
+      margin-bottom: 20px;
+    }
+    @media (max-width: 768px) {
+      .pill-slot-grid { grid-template-columns: repeat(2, 1fr); }
+    }
+    .pill-slot {
+      background: white;
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px;
+      text-align: center;
+      box-shadow: var(--shadow-sm);
+      position: relative;
+    }
+    .pill-slot.active {
+      border: 2px solid #0D5C75;
+      background: #F0FDF4;
+    }
+    .pill-slot-icon { font-size: 22px; margin-bottom: 4px; }
+    .pill-slot-title { font-size: 13px; font-weight: 700; color: var(--primary); }
+    .pill-slot-time { font-size: 11.5px; color: var(--text-muted); margin-bottom: 6px; }
+    .pill-slot-count { font-size: 12px; font-weight: 600; color: #166534; background: #DCFCE7; padding: 2px 6px; border-radius: 9999px; }
+
+    /* AI Chat Assistant Widget */
+    .chat-container {
+      background: white;
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      height: 580px;
+      display: flex;
+      flex-direction: column;
+      box-shadow: var(--shadow-md);
+      overflow: hidden;
+    }
+    .chat-header {
+      background: #0D5C75;
+      color: white;
+      padding: 14px 20px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .chat-messages {
+      flex: 1;
+      padding: 20px;
+      overflow-y: auto;
+      background: #F8FAFC;
+      display: flex;
+      flex-direction: column;
+      gap: 14px;
+    }
+    .chat-bubble {
+      max-width: 80%;
+      padding: 12px 16px;
+      border-radius: 12px;
+      font-size: 14.5px;
+      line-height: 1.5;
+    }
+    .chat-bubble.user {
+      align-self: flex-end;
+      background: #0D5C75;
+      color: white;
+      border-bottom-right-radius: 2px;
+    }
+    .chat-bubble.assistant {
+      align-self: flex-start;
+      background: white;
+      color: var(--text-primary);
+      border: 1px solid var(--border);
+      border-bottom-left-radius: 2px;
+      box-shadow: var(--shadow-sm);
+    }
+    .chat-chip {
+      background: #E6F3F7;
+      color: #0D5C75;
+      border: 1px solid #BAE6FD;
+      padding: 6px 12px;
+      border-radius: 9999px;
+      font-size: 12.5px;
+      font-weight: 600;
+      cursor: pointer;
+      display: inline-block;
+      margin: 4px;
+      transition: all 0.15s ease;
+    }
+    .chat-chip:hover {
+      background: #0D5C75;
+      color: white;
+    }
+    .chat-input-bar {
+      padding: 12px 16px;
+      background: white;
+      border-top: 1px solid var(--border-light);
+      display: flex;
+      gap: 10px;
+    }
+
+    /* Floating Chat Button */
+    .floating-chat-btn {
+      position: fixed;
+      bottom: 24px;
+      right: 24px;
+      background: linear-gradient(135deg, #0D5C75 0%, #0284C7 100%);
+      color: white;
+      border: none;
+      width: 58px;
+      height: 58px;
+      border-radius: 50%;
+      box-shadow: 0 6px 16px rgba(13, 92, 117, 0.35);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      font-size: 26px;
+      z-index: 90;
+      transition: transform 0.2s ease;
+    }
+    .floating-chat-btn:hover {
+      transform: scale(1.08);
+    }
+  </style>
+</head>
+<body>
+
+  <!-- Top App Navigation -->
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand-container">
+        <div class="brand-logo">CS</div>
+        <div>
+          <div class="brand-title">CareSync AI</div>
+          <div class="brand-subtitle">AI Health Companion & Medication Orchestrator</div>
+        </div>
+      </div>
+
+      <div class="header-controls">
+        <div class="patient-select-wrapper">
+          <label for="patientSelector" style="font-size: 12px; font-weight: 700; color: var(--primary);">PATIENT:</label>
+          <select id="patientSelector" aria-label="Select Patient Profile"></select>
+        </div>
+
+        <button class="btn btn-secondary btn-sm" onclick="CareSync.ui.switchView('dashboard')">
+          📋 Timeline
+        </button>
+
+        <button class="btn btn-secondary btn-sm" onclick="CareSync.ui.switchView('assistant')">
+          🤖 AI Assistant
+        </button>
+
+        <button class="btn btn-secondary btn-sm" onclick="CareSync.ui.switchView('reports')">
+          📑 Patient Reports
+        </button>
+
+        <button class="btn btn-primary btn-sm" onclick="CareSync.ui.switchView('upload')">
+          + Upload Document
+        </button>
+
+        <button class="btn btn-secondary btn-sm" onclick="CareSync.exportICS()" title="Export approved tasks to calendar">
+          📅 Export .ICS
+        </button>
+
+        <button class="btn btn-secondary btn-sm" onclick="CareSync.ui.switchView('settings')">
+          ⚙️ Access
+        </button>
+
+        <button class="btn btn-secondary btn-sm" id="userProfileBtn" onclick="CareSync.auth.logout()" title="Click to Sign Out">
+          👤 Sign In
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Live Time-to-Time Proactive Reminder Ticker -->
+  <div class="reminder-ticker" id="liveReminderTicker">
+    <div style="display: flex; align-items: center; gap: 10px;">
+      <span style="font-size: 18px;">🔔</span>
+      <div>
+        <strong id="reminderTickerText">Today's Medication Reminder:</strong>
+        <span id="reminderTickerSubtext" style="opacity: 0.95; margin-left: 6px;">Tab Pantocid 40mg due before breakfast.</span>
+      </div>
+    </div>
+    <div style="display: flex; gap: 8px;">
+      <button class="reminder-ticker-btn" onclick="CareSync.reminders.quickMarkTaken()">
+        ✓ Take Pill Now
+      </button>
+      <button class="reminder-ticker-btn" style="background: rgba(255,255,255,0.2); color: white;" onclick="CareSync.reminders.snooze()">
+        ⏳ Snooze 15m
+      </button>
+    </div>
+  </div>
+
+  <!-- Mandatory Healthcare Clinical Safety Banner -->
+  <div class="safety-banner" role="alert">
+    <span>⚠️</span>
+    <span>
+      <strong>MANDATORY SAFETY NOTICE:</strong> CareSync AI is a decision-support & reminder companion. 
+      All extracted items marked <strong>UNVERIFIED</strong> must be confirmed against original clinical records.
+    </span>
+  </div>
+
+  <!-- Main Dynamic Container -->
+  <main class="main-container" id="mainContent">
+    <div id="authPromptView" style="display: none;"></div>
+
+    <!-- VIEW 1: Care Dashboard & Timeline -->
+    <div id="dashboardView" style="display: none;">
+      
+      <!-- Pill Schedule Time Slots Strip -->
+      <div style="margin-bottom: 20px;">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px;">
+          <h3 style="font-size: 14px; font-weight: 700; color: var(--primary); text-transform: uppercase; letter-spacing: 0.05em;">
+            TODAY'S TIME-TO-TIME MEDICATION SCHEDULE
+          </h3>
+          <span style="font-size: 12px; color: var(--text-muted);">Real-time alerts active</span>
+        </div>
+        <div class="pill-slot-grid" id="pillSlotGrid">
+          <div class="pill-slot active" id="slot-morning">
+            <div class="pill-slot-icon">🌅</div>
+            <div class="pill-slot-title">Morning</div>
+            <div class="pill-slot-time">08:00 AM</div>
+            <div class="pill-slot-count" id="count-morning">2 Meds</div>
+          </div>
+          <div class="pill-slot" id="slot-afternoon">
+            <div class="pill-slot-icon">☀️</div>
+            <div class="pill-slot-title">Afternoon</div>
+            <div class="pill-slot-time">01:00 PM</div>
+            <div class="pill-slot-count" id="count-afternoon">1 Med</div>
+          </div>
+          <div class="pill-slot" id="slot-evening">
+            <div class="pill-slot-icon">🌙</div>
+            <div class="pill-slot-title">Evening</div>
+            <div class="pill-slot-time">07:00 PM</div>
+            <div class="pill-slot-count" id="count-evening">0 Meds</div>
+          </div>
+          <div class="pill-slot" id="slot-night">
+            <div class="pill-slot-icon">🛏️</div>
+            <div class="pill-slot-title">Bedtime</div>
+            <div class="pill-slot-time">10:00 PM</div>
+            <div class="pill-slot-count" id="count-night">1 Med</div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Filter Tabs -->
+      <div class="tab-pills">
+        <button class="tab-pill active" id="filter-ALL" onclick="CareSync.ui.setFilter('ALL')">
+          All Tasks
+        </button>
+        <button class="tab-pill" id="filter-UNVERIFIED" onclick="CareSync.ui.setFilter('UNVERIFIED')">
+          <span id="unverifiedPill">Needs Review</span>
+        </button>
+        <button class="tab-pill" id="filter-APPROVED" onclick="CareSync.ui.setFilter('APPROVED')">
+          Approved Timeline
+        </button>
+        <button class="tab-pill" id="filter-COMPLETED" onclick="CareSync.ui.setFilter('COMPLETED')">
+          Completed History
+        </button>
+      </div>
+
+      <div class="dashboard-grid">
+        <!-- Left: Chronological Timeline Feed -->
+        <section aria-label="Care Timeline">
+          <div id="timelineContent">
+            <div style="text-align: center; padding: 40px; color: var(--text-muted);">
+              Loading care timeline...
+            </div>
+          </div>
+        </section>
+
+        <!-- Right: Recent Documents & Caregiving Team Widget -->
+        <aside aria-label="Recent Documents and Quick Actions">
+          <div style="background: white; border: 1px solid var(--border); border-radius: 12px; padding: 18px; margin-bottom: 20px; box-shadow: var(--shadow-sm);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <h3 style="font-size: 15px; font-weight: 700; color: var(--primary);">MEDICAL DOCUMENTS</h3>
+              <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.switchView('upload')">+ Add</button>
+            </div>
+            <div id="recentDocsWidget">Loading documents...</div>
+          </div>
+
+          <!-- Quick AI Assistant Teaser Widget -->
+          <div style="background: linear-gradient(135deg, #F0FDF4 0%, #E6F3F7 100%); border: 1px solid #BAE6FD; border-radius: 12px; padding: 18px; margin-bottom: 20px; box-shadow: var(--shadow-sm);">
+            <div style="font-size: 24px; margin-bottom: 6px;">🤖</div>
+            <h3 style="font-size: 15px; font-weight: 700; color: var(--primary);">Ask AI Assistant</h3>
+            <p style="font-size: 13px; color: var(--text-secondary); margin-bottom: 12px;">
+              Ask questions about your medicines, lab dates, or doctor instructions in plain language.
+            </p>
+            <button class="btn btn-sm btn-primary" style="width: 100%;" onclick="CareSync.ui.switchView('assistant')">
+              Open AI Health Assistant →
+            </button>
+          </div>
+
+          <div style="background: white; border: 1px solid var(--border); border-radius: 12px; padding: 18px; box-shadow: var(--shadow-sm);">
+            <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px;">
+              <h3 style="font-size: 15px; font-weight: 700; color: var(--primary);">CARE TEAM ACCESS</h3>
+              <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.switchView('settings')">Manage</button>
+            </div>
+            <p style="font-size: 13px; color: var(--text-secondary); line-height: 1.4;">
+              Family members and authorized clinicians can collaboratively verify tasks and track medication adherence.
+            </p>
+          </div>
+        </aside>
+      </div>
+    </div>
+
+    <!-- VIEW 2: AI Health Assistant Chat (Screen AI Companion) -->
+    <div id="assistantView" style="display: none; max-width: 860px; margin: 0 auto;">
+      <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.switchView('dashboard')" style="margin-bottom: 16px;">
+        ← Back to Timeline
+      </button>
+
+      <div class="chat-container">
+        <div class="chat-header">
+          <div style="display: flex; align-items: center; gap: 10px;">
+            <div style="font-size: 24px;">🤖</div>
+            <div>
+              <div style="font-weight: 700; font-size: 16px;">CareSync AI Assistant</div>
+              <div style="font-size: 12px; opacity: 0.9;">Grounded in your uploaded medical records</div>
+            </div>
+          </div>
+          <span class="badge" style="background: rgba(255,255,255,0.25); color: white;">Online</span>
+        </div>
+
+        <div class="chat-messages" id="chatMessages">
+          <div class="chat-bubble assistant">
+            Hello! I am your <strong>CareSync AI Assistant</strong>. I have read your medical records and can remind you of your medications, explain test results, and answer questions about your appointments.
+            <div style="margin-top: 10px; font-size: 13px; font-weight: 600; color: var(--primary);">
+              Try asking:
+            </div>
+            <div style="margin-top: 6px;">
+              <span class="chat-chip" onclick="CareSync.assistant.askPreset('What medications do I need to take today?')">💊 What medications do I take?</span>
+              <span class="chat-chip" onclick="CareSync.assistant.askPreset('When is my next doctor appointment?')">🩺 When is my doctor visit?</span>
+              <span class="chat-chip" onclick="CareSync.assistant.askPreset('Explain my discharge summary in simple terms')">📋 Explain my report</span>
+              <span class="chat-chip" onclick="CareSync.assistant.askPreset('What blood tests do I need to repeat?')">🧪 What lab tests are due?</span>
+            </div>
+          </div>
+        </div>
+
+        <form class="chat-input-bar" onsubmit="CareSync.assistant.handleSubmit(event)">
+          <input type="text" id="chatInputField" class="input-field" placeholder="Ask your AI assistant anything about your health, medicines, or reports..." required style="flex: 1;">
+          <button type="submit" class="btn btn-primary" id="chatSendBtn">
+            Send Message
+          </button>
+        </form>
+      </div>
+    </div>
+
+    <!-- VIEW 3: Comprehensive Patient Reports & Insights -->
+    <div id="reportsView" style="display: none; max-width: 960px; margin: 0 auto;">
+      <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.switchView('dashboard')" style="margin-bottom: 16px;">
+        ← Back to Timeline
+      </button>
+
+      <div style="background: white; border: 1px solid var(--border); border-radius: 12px; padding: 28px; box-shadow: var(--shadow-sm); margin-bottom: 24px;">
+        <div style="display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; flex-wrap: wrap;">
+          <div>
+            <span class="badge badge-approved" style="margin-bottom: 8px;">CLINICAL RECORD INTELLIGENCE</span>
+            <h2 style="font-size: 22px; color: var(--primary); margin-top: 4px;" id="reportPatientName">Patient Health Report</h2>
+            <p style="font-size: 14px; color: var(--text-secondary);" id="reportDiagnosis">Primary Diagnosis: Loading...</p>
+          </div>
+          <button class="btn btn-primary btn-sm" onclick="CareSync.assistant.generatePlainEnglishSummary()">
+            ✨ Explain in Plain English
+          </button>
+        </div>
+
+        <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 14px; margin-top: 24px;">
+          <div style="background: #F8FAFC; border: 1px solid var(--border-light); padding: 14px; border-radius: 8px; text-align: center;">
+            <div style="font-size: 24px; font-weight: 700; color: var(--primary);" id="repMedsCount">0</div>
+            <div style="font-size: 13px; color: var(--text-secondary);">Active Medications</div>
+          </div>
+          <div style="background: #F8FAFC; border: 1px solid var(--border-light); padding: 14px; border-radius: 8px; text-align: center;">
+            <div style="font-size: 24px; font-weight: 700; color: #0284C7;" id="repLabsCount">0</div>
+            <div style="font-size: 13px; color: var(--text-secondary);">Pending Lab Tests</div>
+          </div>
+          <div style="background: #F8FAFC; border: 1px solid var(--border-light); padding: 14px; border-radius: 8px; text-align: center;">
+            <div style="font-size: 24px; font-weight: 700; color: #16A34A;" id="repApptsCount">0</div>
+            <div style="font-size: 13px; color: var(--text-secondary);">Doctor Visits</div>
+          </div>
+          <div style="background: #F8FAFC; border: 1px solid var(--border-light); padding: 14px; border-radius: 8px; text-align: center;">
+            <div style="font-size: 24px; font-weight: 700; color: #D97706;" id="repDocsCount">0</div>
+            <div style="font-size: 13px; color: var(--text-secondary);">Uploaded Records</div>
+          </div>
+        </div>
+
+        <!-- Plain English Explainer Card -->
+        <div id="plainEnglishExplainer" style="display: none; margin-top: 24px; background: #F0FDF4; border: 1px solid #BBF7D0; padding: 18px; border-radius: 10px;">
+          <h3 style="font-size: 16px; color: #166534; margin-bottom: 8px; display: flex; align-items: center; gap: 6px;">
+            <span>💡</span> AI Plain-Language Report Breakdown
+          </h3>
+          <div id="plainEnglishText" style="font-size: 14px; color: #14532D; line-height: 1.6;"></div>
+        </div>
+      </div>
+
+      <div style="background: white; border: 1px solid var(--border); border-radius: 12px; padding: 24px; box-shadow: var(--shadow-sm);">
+        <h3 style="font-size: 17px; color: var(--primary); margin-bottom: 14px;">All Extracted Report Details</h3>
+        <div id="reportDetailsList">Loading details...</div>
+      </div>
+    </div>
+
+    <!-- VIEW 4: Side-by-Side Verification Hub (Screen S-04) -->
+    <div id="reviewView" style="display: none;">
+      <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 16px;">
+        <div>
+          <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.switchView('dashboard')">
+            ← Return to Dashboard
+          </button>
+          <span style="font-size: 18px; font-weight: 700; color: var(--primary); margin-left: 12px;">
+            Side-by-Side Document Review & Verification Hub
+          </span>
+        </div>
+        <div style="font-size: 13px; color: var(--text-secondary);">
+          Inspect extracted draft cards against the source document on right.
+        </div>
+      </div>
+
+      <div class="split-viewer-container">
+        <!-- Left Pane: Extracted Task Cards -->
+        <div class="review-cards-pane" id="reviewCardsContainer"></div>
+
+        <!-- Right Pane: Rendered Document Canvas Viewer -->
+        <div class="document-canvas-pane">
+          <div class="canvas-toolbar">
+            <span id="canvasPageNum" style="font-size: 13px; font-weight: 600;">Page 1 of 1</span>
+            <div style="display: flex; gap: 8px;">
+              <button class="btn btn-sm" style="background: #475569; color: white;" onclick="CareSync.state.currentPage = Math.max(1, CareSync.state.currentPage - 1); CareSync.ui.renderCanvasPage();">Prev</button>
+              <button class="btn btn-sm" style="background: #475569; color: white;" onclick="CareSync.state.currentPage = Math.min(CareSync.state.reviewRenders.length, CareSync.state.currentPage + 1); CareSync.ui.renderCanvasPage();">Next</button>
+            </div>
+          </div>
+          <div class="canvas-viewport">
+            <img id="canvasPageImg" class="page-image" alt="Rendered Medical Document Page">
+            <div id="canvasHighlightBox" class="bbox-highlight" style="display: none;"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- VIEW 5: Document Upload Center (Screen S-03) -->
+    <div id="uploadView" style="display: none; max-width: 680px; margin: 0 auto;">
+      <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.switchView('dashboard')" style="margin-bottom: 16px;">
+        ← Back to Timeline
+      </button>
+
+      <div style="background: white; border: 1px solid var(--border); border-radius: 12px; padding: 32px; box-shadow: var(--shadow-sm);">
+        <h2 style="font-size: 20px; color: var(--primary); margin-bottom: 8px;">Upload Medical Document</h2>
+        <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 24px;">
+          Upload a hospital discharge summary, prescription slip, or laboratory report (PDF, PNG, JPG up to 10MB).
+        </p>
+
+        <form id="docUploadForm" onsubmit="CareSync.documents.handleUpload(event)">
+          <div style="margin-bottom: 18px;">
+            <label class="label">Document Category</label>
+            <select id="docTypeSelect" class="input-field">
+              <option value="DISCHARGE_SUMMARY">Inpatient Hospital Discharge Summary</option>
+              <option value="PRESCRIPTION">Outpatient Prescription Slip</option>
+              <option value="LAB_REPORT">Diagnostic Laboratory / Imaging Report</option>
+              <option value="OTHER">Other Clinical Record</option>
+            </select>
+          </div>
+
+          <div style="margin-bottom: 24px;">
+            <label class="label">Choose File</label>
+            <div class="dropzone" onclick="document.getElementById('docFileInput').click()">
+              <div style="font-size: 36px; margin-bottom: 8px;">📄</div>
+              <div style="font-weight: 600; color: var(--primary);">Click or Drag & Drop Medical Document Here</div>
+              <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">PDF, PNG, JPG accepted (Max: 10 MB)</div>
+              <input type="file" id="docFileInput" accept=".pdf,.png,.jpg,.jpeg" style="display: none;" onchange="document.getElementById('selectedFileName').textContent = this.files[0]?.name || ''">
+              <div id="selectedFileName" style="margin-top: 10px; font-weight: 600; color: #16A34A;"></div>
+            </div>
+          </div>
+
+          <div style="margin-bottom: 20px; font-size: 13px; color: var(--text-secondary); display: flex; align-items: flex-start; gap: 8px;">
+            <input type="checkbox" id="consentCheck" required style="margin-top: 3px;">
+            <label for="consentCheck">
+              I confirm that I have authorized consent to upload this health record for timeline coordination, and that any uncertain items will be verified before clinical reliance.
+            </label>
+          </div>
+
+          <button type="submit" class="btn btn-primary" style="width: 100%; font-size: 15px;">
+            Upload & Extract Health Tasks
+          </button>
+
+          <div id="uploadStatusMessage" style="display: none; margin-top: 16px; padding: 12px; background: #E6F3F7; border: 1px solid #BAE6FD; border-radius: 8px; font-size: 13.5px; color: #0369A1; font-weight: 600; text-align: center;"></div>
+        </form>
+      </div>
+    </div>
+
+    <!-- VIEW 6: Patient & Caregiver Access Management (Screen S-05) -->
+    <div id="settingsView" style="display: none; max-width: 800px; margin: 0 auto;">
+      <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.switchView('dashboard')" style="margin-bottom: 16px;">
+        ← Back to Timeline
+      </button>
+
+      <div style="background: white; border: 1px solid var(--border); border-radius: 12px; padding: 28px; box-shadow: var(--shadow-sm); margin-bottom: 24px;">
+        <h2 style="font-size: 20px; color: var(--primary); margin-bottom: 16px;">Patient Profile Details</h2>
+        <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 16px;">
+          <div>
+            <label class="label">Full Legal Name</label>
+            <input type="text" id="settingsPatientName" class="input-field" readonly>
+          </div>
+          <div>
+            <label class="label">Date of Birth</label>
+            <input type="text" id="settingsDOB" class="input-field" readonly>
+          </div>
+          <div style="grid-column: span 2;">
+            <label class="label">Emergency Contact Phone</label>
+            <input type="text" id="settingsEmergency" class="input-field" readonly>
+          </div>
+        </div>
+      </div>
+
+      <div style="background: white; border: 1px solid var(--border); border-radius: 12px; padding: 28px; box-shadow: var(--shadow-sm);">
+        <h2 style="font-size: 20px; color: var(--primary); margin-bottom: 8px;">Authorized Caregiving Team</h2>
+        <p style="font-size: 13.5px; color: var(--text-secondary); margin-bottom: 18px;">
+          Manage family members and authorized reviewers with access to this patient's records.
+        </p>
+
+        <table style="width: 100%; border-collapse: collapse; margin-bottom: 24px; font-size: 14px;">
+          <thead>
+            <tr style="background: var(--background); text-align: left; border-bottom: 1px solid var(--border);">
+              <th style="padding: 10px;">Caregiver</th>
+              <th style="padding: 10px;">Permission</th>
+              <th style="padding: 10px;">Status</th>
+              <th style="padding: 10px;">Action</th>
+            </tr>
+          </thead>
+          <tbody id="caregiversList"></tbody>
+        </table>
+
+        <h3 style="font-size: 16px; color: var(--primary); margin-bottom: 12px;">Invite Family Caregiver</h3>
+        <form onsubmit="CareSync.settings.inviteCaregiver(event)" style="display: flex; gap: 12px; flex-wrap: wrap;">
+          <input type="email" id="inviteCaregiverEmail" class="input-field" placeholder="family.member@example.com" required style="flex: 1; min-width: 220px;">
+          <select id="invitePermissionSelect" class="input-field" style="width: 160px;">
+            <option value="EDIT_APPROVE">Edit & Verify</option>
+            <option value="VIEW_ONLY">View Only</option>
+          </select>
+          <button type="submit" class="btn btn-primary">Send Invitation</button>
+        </form>
+      </div>
+    </div>
+
+  </main>
+
+  <!-- Floating Quick AI Assistant Button -->
+  <button class="floating-chat-btn" onclick="CareSync.ui.switchView('assistant')" title="Chat with AI Health Assistant">
+    💬
+  </button>
+
+  <!-- Modal M-02: Date Anchoring Calculator Modal -->
+  <div id="dateAnchorModal" class="modal-overlay" style="display: none;">
+    <div class="modal-content">
+      <div class="modal-header">
+        <h3 class="modal-title">Resolve Unanchored Relative Date</h3>
+        <button class="btn btn-sm btn-secondary" onclick="CareSync.ui.closeModal('dateAnchorModal')">✕</button>
+      </div>
+      <form onsubmit="CareSync.tasks.confirmDateAnchor(event)">
+        <div class="modal-body">
+          <input type="hidden" id="anchorTaskId">
+          <p style="font-size: 14px; color: var(--text-secondary); margin-bottom: 16px;">
+            The medical document specified: <strong id="anchorRelativeText" style="color: var(--primary);"></strong>.
+            Please specify the reference event (e.g. Hospital Discharge Date) to calculate the calendar date.
+          </p>
+
+          <div style="margin-bottom: 14px;">
+            <label class="label">Hospital Discharge / Encounter Anchor Date</label>
+            <input type="date" id="anchorDateInput" class="input-field" required value="2026-10-25">
+          </div>
+
+          <div style="margin-bottom: 14px;">
+            <label class="label">Interval Days</label>
+            <input type="number" id="anchorDaysInput" class="input-field" value="14" min="1" max="365">
+          </div>
+
+          <div style="font-size: 12px; color: var(--text-muted); background: #F8FAFC; padding: 10px; border-radius: 6px;">
+            ℹ️ Calculated schedule: <strong>Anchor Date + Interval Days</strong>. Never guessed arbitrarily.
+          </div>
+        </div>
+        <div class="modal-footer">
+          <button type="button" class="btn btn-secondary" onclick="CareSync.ui.closeModal('dateAnchorModal')">Cancel</button>
+          <button type="submit" class="btn btn-primary">Calculate & Approve Date</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/js/app.js?v=2"></script>
+</body>
+</html>
