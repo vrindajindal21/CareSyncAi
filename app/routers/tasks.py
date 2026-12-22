@@ -34,9 +34,17 @@ def get_patient_timeline(
     query = db.query(CareTimelineTask).filter(CareTimelineTask.patient_id == patient_id)
 
     filter_upper = (status_filter or "ALL").upper()
-    if filter_upper != "ALL":
-        if filter_upper in [v.value for v in VerificationStatus]:
-            query = query.filter(CareTimelineTask.verification_status == filter_upper)
+    if filter_upper == "ALL":
+        query = query.filter(CareTimelineTask.verification_status != VerificationStatus.REJECTED.value)
+    elif filter_upper == "UNVERIFIED":
+        query = query.filter(
+            CareTimelineTask.verification_status.in_([
+                VerificationStatus.UNVERIFIED.value,
+                VerificationStatus.FLAGGED_AMBIGUOUS.value
+            ])
+        )
+    elif filter_upper in [v.value for v in VerificationStatus]:
+        query = query.filter(CareTimelineTask.verification_status == filter_upper)
 
     # Sort: unanchored relative dates first, then by due_date ascending, then created_at
     tasks = query.all()

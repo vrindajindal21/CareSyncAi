@@ -171,7 +171,7 @@
         </div>
       </div>
 
-      <div class="header-controls">
+      <div class="header-controls" id="headerControls">
         <div class="patient-select-wrapper">
           <label for="patientSelector" style="font-size: 12px; font-weight: 700; color: var(--primary);">PATIENT:</label>
           <select id="patientSelector" aria-label="Select Patient Profile"></select>
@@ -496,7 +496,7 @@
 
           <div style="margin-bottom: 24px;">
             <label class="label">Choose File</label>
-            <div class="dropzone" onclick="document.getElementById('docFileInput').click()">
+            <div class="dropzone" id="uploadDropzone" onclick="document.getElementById('docFileInput').click()">
               <div style="font-size: 36px; margin-bottom: 8px;">📄</div>
               <div style="font-weight: 600; color: var(--primary);">Click or Drag & Drop Medical Document Here</div>
               <div style="font-size: 12px; color: var(--text-muted); margin-top: 4px;">PDF, PNG, JPG accepted (Max: 10 MB)</div>
@@ -578,7 +578,7 @@
   </main>
 
   <!-- Floating Quick AI Assistant Button -->
-  <button class="floating-chat-btn" onclick="CareSync.ui.switchView('assistant')" title="Chat with AI Health Assistant">
+  <button class="floating-chat-btn" id="floatingChatBtn" onclick="CareSync.ui.switchView('assistant')" title="Chat with AI Health Assistant">
     💬
   </button>
 
@@ -619,6 +619,6 @@
     </div>
   </div>
 
-  <script src="/static/js/app.js?v=2"></script>
+  <script src="/static/js/app.js?v=3"></script>
 </body>
 </html>
